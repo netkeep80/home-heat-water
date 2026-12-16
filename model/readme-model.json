@@ -34,6 +34,10 @@
     {
       "heading": "Модель гидравлических портов и интерактивная схема (исследование)",
       "body": "- **[Открыть интерактивную веб-страницу GitHub Pages](https://netkeep80.github.io/home-heat-water/)** (после первого успешного развёртывания).\n- [Описание языка и ограничений](docs/60-topology-language.md), [Issue #26](https://github.com/netkeep80/home-heat-water/issues/26).\n- `model/photo-study.json` — **демонстрационная гипотеза**, а не восстановленная по фотографии исполнительная схема.\n- `npm run check` проверяет порты, среды, граф и собирает `public/` для Pages.\n- GitHub Pages workflow запускается при обновлении `main` или вручную; GitHub Pages уже настроен на **GitHub Actions** со слов владельца. Не объявлять сайт опубликованным до фактического развёртывания."
+    },
+    {
+      "heading": "GeoField — исследование геотермального теплоснабжения",
+      "body": "[Исходная контрольная точка M2](docs/70-geofield-research.md) · [Issue #38](https://github.com/netkeep80/home-heat-water/issues/38). Модульное поле и экологически устойчивый теплосъём; не разрешение на монтаж."
     }
   ],
   "requirement_ids": [
@@ -42,6 +46,7 @@
     "HW-DHW-ELECTRIC",
     "HW-DHW-GRAVITY",
     "HW-DHW-ISOLATION",
+    "HW-GEO-RESEARCH",
     "HW-HEAT",
     "HW-HEAT-CONTROL",
     "HW-LANG",

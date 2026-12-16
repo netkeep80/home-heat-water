@@ -50,6 +50,12 @@
             "algorithm": "sha256"
           },
           {
+            "id": "requirement-HW-GEO-RESEARCH",
+            "kind": "repository_content",
+            "path": "requirements/HW-GEO-RESEARCH.rg.yaml",
+            "algorithm": "sha256"
+          },
+          {
             "id": "requirement-HW-HEAT",
             "kind": "repository_content",
             "path": "requirements/HW-HEAT.rg.yaml",
@@ -98,12 +104,12 @@
       "build": {
         "schema": "repo-guard/projection-build-record/v0",
         "projection_id": "home-heat-water.docs.readme",
-        "model_identity": "3be50c0843358714209f512b079f369d75194ed989561822e998d36c5963a1c7",
+        "model_identity": "a1807287e4d2f88ce4307be94b9e5ba1951abb89c67ad1eba2da046d6bc85f19",
         "source_identities": [
           {
             "source_id": "presentation-model",
             "algorithm": "sha256",
-            "digest": "168b666d6648aa63b8b0afb48f674fbfe430d45ab1b8bb8fff24f3a2d28cc1ce"
+            "digest": "d7044f840ca15c68b49033aea156e2031d34aee52fb4e0ffac7aa6f870522593"
           },
           {
             "source_id": "renderer",
@@ -134,6 +140,11 @@
             "source_id": "requirement-HW-DHW-ISOLATION",
             "algorithm": "sha256",
             "digest": "70f4440822cc6f1d25b301ea4656c02b9a0cb2a9980f074a3db0c4f50dda6345"
+          },
+          {
+            "source_id": "requirement-HW-GEO-RESEARCH",
+            "algorithm": "sha256",
+            "digest": "0f0afaea7704097610bff46b8d9edddc9ed31b1bf2c9e4c31e3aafbe06bbea71"
           },
           {
             "source_id": "requirement-HW-HEAT",
@@ -173,7 +184,7 @@
         "configuration_digest": "3c577edc5aacbc317eff86a776781e7201efbadf4d06f35b3bbaf6fb35e97fdf",
         "output_identity": {
           "algorithm": "sha256",
-          "digest": "e11e8e55b7353d5037963691058cd863d7c0035553d66ce0c8bfd2944885c6b9"
+          "digest": "47d954bd67e78f3cf7f7196e0900163bffbf8cc47da6d1121e1286dbdde5537c"
         },
         "evidence": []
       },
