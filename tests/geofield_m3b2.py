@@ -175,6 +175,25 @@ q=(np.sin(2*np.pi*np.arange(365)/365)+.4*np.cos(4*np.pi*np.arange(365)/365))[:,N
 delta=irfft(np.einsum('fij,fj->fi',rfft(H16-H2,axis=0),rfft(q,axis=0)),n=365,axis=0)
 bound=tail_variation_bound(c,2,np.ptp(q,axis=0))
 assert np.max(abs(delta))<=bound
+paired=tail_variation_bound(c,2,np.ptp(q,axis=0),receiver_depths=np.array(pts)[:,2])
+assert np.max(abs(delta))<=paired<=bound
+# Absolute normalization: derivative of the independently specified point step.
+# This catches the alpha factor even if a different profile passes the tail inequality.
+from scipy.special import erfc
+alpha=.7e-6; k=1.5; radius=2.; age=2*YEAR; h=100.
+step=lambda t: erfc(radius/np.sqrt(4*alpha*t))/(4*np.pi*k*radius)
+impulse=(step(age+h)-step(age-h))/(2*h)
+expected_impulse=np.exp(-radius**2/(4*alpha*age))/(k*np.sqrt(alpha)*(4*np.pi)**1.5*age**1.5)
+assert np.isclose(impulse,expected_impulse,rtol=1e-6,atol=0)
+# Recover the dimensional coefficient independently from the public bound.
+expected_bound=(YEAR/4)*2*expected_impulse*np.exp(radius**2/(4*alpha*age))*(1+2/(3*np.e))*15*np.ptp(q)
+assert np.isclose(bound,expected_bound,rtol=1e-12,atol=0)
+# Test image cancellation against separate receiver depths, including the surface.
+for i,point in enumerate(pts):
+    bound_i=tail_variation_bound(c,2,np.ptp(q,axis=0),receiver_depths=[point[2]])
+    assert np.max(abs(delta[:,i]))<=bound_i
+assert tail_variation_bound(c,16,[1],receiver_depths=[.5])<tail_variation_bound(c,16,[1])
+
 assert tail_variation_bound(c,2,[0])==0
 assert np.isclose(tail_variation_bound(c,8,[1])/tail_variation_bound(c,2,[1]),1/8)
 # Independent numerical integration of the point-impulse derivative envelope.
@@ -183,6 +202,8 @@ for beta in [0.,.1,1.,10.,100.]:
     # ages scaled to cutoff A=1
     val=quad(lambda u: abs(-1.5+beta/u)*np.exp(-beta/u)*u**(-2.5),1,np.inf)[0]
     assert val<=1+2/(3*np.e)+1e-10
+    paired_integral=quad(lambda u: abs(2.5-beta/u)*np.exp(-beta/u)*u**(-3.5),1,np.inf)[0]
+    assert paired_integral<=1+1e-10
 print('GeoField M3-B2 R5: PASS (old-tail fixed-profile bound)')
 # Vary memory independently of grid for nine modules; use same target and geometry.
 c,p,pts=lattice_modules(3,16,mesh=7.5)
