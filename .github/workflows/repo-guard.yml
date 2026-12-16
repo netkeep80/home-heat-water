@@ -11,7 +11,7 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha }}
-      - uses: netkeep80/repo-guard@b8aaf22b11d8f045bc47b78f0a2a0808ae208b71
+      - uses: netkeep80/repo-guard@e6525dc4033f08e7c8b04f2a4695b529f6a0a2eb
         with:
           base: ${{ github.event.pull_request.base.sha }}
           head: ${{ github.event.pull_request.head.sha }}
