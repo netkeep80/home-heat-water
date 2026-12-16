@@ -73,7 +73,7 @@ def tail_variation_bound(cells, years, flux_range, k=1.5, alpha=.7e-6, receiver_
     return min(bound,paired)
 
 
-def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8,points=None,order=32,annual_target_kWh=None,inlet_bounds=None,power_profile_W=None,outlet_bounds=None,lattice=None,compact=False):
+def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8,points=None,order=32,annual_target_kWh=None,inlet_bounds=None,power_profile_W=None,outlet_bounds=None,lattice=None,compact=False,profile_sink=None):
     """Separate hydraulic paths, jointly coupled soil. Repeated year, fixed inlet.
     Each path is (indices into global cells, local path). No off-state fluid exchange.
     Optional annual energy target determines a common constant inlet. Alternatively a nonnegative
@@ -180,6 +180,20 @@ def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8
         extra=extra_negative_hours(natural_T,actual,dt)
         result.update(root_interpolated_extra_negative_hours=float(extra.max()),
                       root_points_with_extra_negative_time=int(np.sum(extra>1e-9)),root_max_cooling_K=float(anomaly.max()),root_max_extra_frozen_hours=float(np.max(np.sum((actual<0)&(natural_T>=0),axis=0))*dt/3600),root_new_frost_points=int(np.sum(np.any((actual<0)&(natural_T>=0),axis=0))),root_tail_bound_K=float(np.max(np.abs(ptail)@np.ptp(q,axis=0))))
+    if profile_sink is not None:
+        # Optional numerical-audit observation only; no change to the solve.
+        inlet_full=np.full(N,np.nan); inlet_full[ids]=inlet
+        outlet_full=np.full((N,len(paths)),np.nan); outlet_full[ids]=np.asarray(outlet).T
+        component_power=[]
+        for ix,_ in paths:
+            ix=np.asarray(ix)
+            for mask in (horizontal[ix],~horizontal[ix]):
+                jj=ix[mask]; component_power.append(q[:,jj]@L[jj])
+        profile_sink.update(inlet=inlet_full[:,None],outlet=outlet_full,
+                            wall_min=wall.min(axis=1)[:,None],wall_max=wall.max(axis=1)[:,None],
+                            power=np.asarray(power).T,components=np.asarray(component_power).T)
+        if points is not None:
+            profile_sink.update(root=actual,natural_root=natural_T)
     return result
 
 def array_module(spacing=None, **kw):
