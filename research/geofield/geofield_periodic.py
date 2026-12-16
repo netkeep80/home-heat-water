@@ -1,0 +1,87 @@
+"""M3-B1: annual periodic, signed coupled conduction; finite array, fixed surface."""
+import numpy as np
+from scipy.fft import rfft, irfft
+from scipy.special import erfc
+from scipy.sparse.linalg import LinearOperator, gmres
+from numpy.polynomial.legendre import leggauss
+from geofield_m3 import Cell, module, solve, natural, response
+
+DAY=86400.; YEAR=365*DAY
+
+def periodic_kernel(cells, dt, years=2, points=None, order=32, k=1.5, alpha=.7e-6):
+    """End-of-bin ZOH convolution. Old tail distributed as a constant annual mean.
+    tail[i,j] is the unallocated positive step response after years*YEAR.
+    Its contribution error is bounded by tail @ (max(q)-min(q)) per receiver.
+    """
+    N=round(YEAR/dt)
+    if dt<=0 or not np.isclose(N*dt,YEAR) or int(years)!=years or years<1:
+        raise ValueError('invalid periodic grid')
+    A=np.array([c.a for c in cells]); B=np.array([c.b for c in cells]); L=np.linalg.norm(B-A,axis=1)
+    X=(A+B)/2 if points is None else np.asarray(points,dtype=float)
+    nodes,w=leggauss(order); rmin=np.array([c.radius for c in cells]); H=np.zeros((N,len(X),len(cells)))
+    for i,x in enumerate(X):
+        ds=[]; ws=[]
+        for sign in (1,-1):
+            a=A.copy(); b=B.copy(); a[:,2]*=sign; b[:,2]*=sign
+            u=(b-a)/L[:,None]; v=x-a; p=np.sum(v*u,axis=1)
+            r=np.maximum(np.sqrt(np.maximum(np.sum(v*v,axis=1)-p*p,0.)),rmin)
+            lo=np.arcsinh(-p/r); hi=np.arcsinh((L-p)/r); half=(hi-lo)/2
+            ds.append(r[:,None]*np.cosh((lo+hi)[:,None]/2+half[:,None]*nodes))
+            ws.append(sign*half[:,None]*w/(4*np.pi*k))
+        previous=np.zeros(len(cells))
+        for y in range(years):
+            # one year of step responses at a time; differencing exactly integrates each age bin
+            age=(y*N+np.arange(1,N+1))*dt
+            g=sum(np.einsum('tjq,jq->tj',erfc(d[None,:,:]/np.sqrt(4*alpha*age[:,None,None])),v) for d,v in zip(ds,ws))
+            H[:,i,:]+=np.diff(np.vstack([previous,g]),axis=0); previous=g[-1]
+        # use independent analytic steady response below, not quadrature cancellation
+    steady=response(cells,np.inf,k,alpha,order,points=X)
+    tail=steady-H.sum(axis=0)
+    if np.min(H)<-1e-10 or np.min(tail)<-1e-9: raise ValueError('nonpositive thermal kernel')
+    H+=tail[None,:,:]/N
+    return H,tail
+
+def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8,points=None,order=32):
+    """Separate hydraulic paths, jointly coupled soil. Repeated year, fixed inlet.
+    Each path is (indices into global cells, local path). No off-state fluid exchange.
+    """
+    N=round(YEAR/dt); n=len(cells); t=np.arange(1,N+1)*dt
+    if not np.isclose(DAY/dt,round(DAY/dt)) or not np.isclose(hours*3600/dt,round(hours*3600/dt)) or not 0<hours<=24: raise ValueError('duty grid')
+    active=(np.arange(N)*dt<180*DAY)&(np.arange(N)*dt%DAY<hours*3600)
+    ids=np.flatnonzero(active); depth=np.array([(c.a[2]+c.b[2])/2 for c in cells]); L=np.array([c.length for c in cells]); T=natural(depth[None,:],day0+t[:,None]/DAY)
+    H,tail=periodic_kernel(cells,dt,years,order=order); K=rfft(H,axis=0)
+    B=np.zeros((n,n)); offset=np.zeros(n); counts=np.zeros(n,int)
+    for ix,p in paths:
+        ix=np.asarray(ix); counts[ix]+=1; local=[cells[i] for i in ix]; z=np.zeros((len(ix),len(ix)))
+        offset[ix]=solve(local,p,z,np.zeros(len(ix)),tin,flow)['q']
+        for j in range(len(ix)):
+            basis=np.zeros(len(ix)); basis[j]=1
+            B[ix,ix[j]]=solve(local,p,z,basis,tin,flow)['q']-offset[ix]
+    if not np.all(counts==1):raise ValueError('paths must partition cells')
+    def conv(q,K=K):return irfft(np.einsum('fij,fj->fi',K,rfft(q,axis=0)),n=N,axis=0)
+    def full(x):
+        q=np.zeros((N,n));q[ids]=x.reshape(-1,n);return q
+    def matvec(x):return (x.reshape(-1,n)+conv(full(x))[ids]@B.T).ravel()
+    M=np.linalg.inv(np.eye(n)+B@H[0]); pre=LinearOperator((len(ids)*n,)*2,matvec=lambda x:(x.reshape(-1,n)@M.T).ravel())
+    rhs=(T[ids]@B.T+offset).ravel(); op=LinearOperator(pre.shape,matvec=matvec)
+    x,info=gmres(op,rhs,M=pre,rtol=1e-9,atol=1e-10,restart=40,maxiter=100)
+    if info!=0:raise RuntimeError('periodic solve failed: '+str(info))
+    q=full(x); wall=T-conv(q); err=np.max(abs(matvec(x)-rhs)); powers=q@L
+    energy=powers.sum()*dt/3.6e6; power=[]; balance=0.; outlet=[]
+    for ix,p in paths:
+        ix=np.asarray(ix); local=[cells[i] for i in ix]; lp=L[ix]; pp=q[:,ix]@lp
+        power.append(pp);outlet.append(tin+pp[ids]/(flow*3.8e6))
+        for j in ids:
+            r=solve(local,p,np.zeros((len(ix),len(ix))),wall[j,ix],tin,flow)
+            balance=max(balance,abs(r['power']-pp[j]),abs(r['balance']))
+    horizontal=np.array([c.a[2]==c.b[2] for c in cells]); result=dict(annual_kWh=float(energy),peak_W=float(powers.max()),min_active_W=float(powers[ids].min()),winter_end_W=float(powers[ids[np.argmin(abs(t[ids]/DAY+day0))]]),horizontal_kWh=float((q[:,horizontal]@L[horizontal]).sum()*dt/3.6e6),vertical_kWh=float((q[:,~horizontal]@L[~horizontal]).sum()*dt/3.6e6),min_wall_C=float(wall.min()),min_active_wall_C=float(wall[ids].min()),min_outlet_C=float(np.min(outlet)),max_outlet_C=float(np.max(outlet)),residual=float(err),energy_balance_W=float(balance),tail_wall_bound_K=float(np.max(np.abs(tail)@np.ptp(q,axis=0))),module_kWh=[float(p.sum()*dt/3.6e6) for p in power])
+    if points is not None:
+        P,ptail=periodic_kernel(cells,dt,years,points,order); anomaly=conv(q,rfft(P,axis=0)); natural_T=natural(np.array(points)[None,:,2],day0+t[:,None]/DAY); actual=natural_T-anomaly
+        result.update(root_max_cooling_K=float(anomaly.max()),root_max_extra_frozen_hours=float(np.max(np.sum((actual<0)&(natural_T>=0),axis=0))*dt/3600),root_new_frost_points=int(np.sum(np.any((actual<0)&(natural_T>=0),axis=0))),root_tail_bound_K=float(np.max(np.abs(ptail)@np.ptp(q,axis=0))))
+    return result
+
+def array_module(spacing=None, **kw):
+    cells,p=module(**kw); n=len(cells); paths=[(list(range(n)),p)]
+    if spacing is not None:
+        shift=np.array([spacing,0,0]);cells+= [Cell(tuple(np.array(c.a)+shift),tuple(np.array(c.b)+shift),c.radius,c.rb,c.cross) for c in cells];paths.append((list(range(n,2*n)),p))
+    return cells,paths
