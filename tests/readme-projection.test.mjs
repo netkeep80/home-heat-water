@@ -33,3 +33,14 @@ test("generated README pins v6 and advertises the Pages URL",()=>{
 test("a simulated README manual edit diverges from deterministic projection",()=>{
  assert.notEqual(renderReadme()+"unauthorized manual edit",read("README.md"));
 });
+
+test("ANet bootstrap locates project memory and live authority",()=>{
+ const binding=JSON.parse(read(".anet/memory.json"));
+ assert.equal(binding.project,"netkeep80/home-heat-water");
+ assert.equal(binding.memory,"https://github.com/netkeep80/home-heat-water/issues/56");
+ assert.match(binding.protocol,/netkeep80\/anet-memory\/blob\/[0-9a-f]{40}\/ARCHITECTURE\.md$/);
+ assert.match(binding.start,/summary\.json/);
+ assert.match(binding.start,/SHA-256/);
+ assert.match(binding.start,/#38 NEXT/);
+ assert.match(renderReadme(),/\.anet\/memory\.json/);
+});
