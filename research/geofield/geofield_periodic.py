@@ -41,14 +41,22 @@ def periodic_kernel(cells, dt, years=2, points=None, order=32, k=1.5, alpha=.7e-
     H+=tail[None,:,:]/N
     return H,tail
 
-def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8,points=None,order=32,annual_target_kWh=None,inlet_bounds=None):
+def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8,points=None,order=32,annual_target_kWh=None,inlet_bounds=None,power_profile_W=None,outlet_bounds=None):
     """Separate hydraulic paths, jointly coupled soil. Repeated year, fixed inlet.
     Each path is (indices into global cells, local path). No off-state fluid exchange.
-    Optional annual energy target determines a common constant inlet; it is not a heat-pump controller.
+    Optional annual energy target determines a common constant inlet. Alternatively a nonnegative
+    whole-year net power profile determines a common inlet per active bin; fixed equal flows.
+    Zero demand in an active bin means circulating at zero net power, not pump shutdown.
     """
     N=round(YEAR/dt); n=len(cells); t=np.arange(1,N+1)*dt
     if not np.isclose(DAY/dt,round(DAY/dt)) or not np.isclose(hours*3600/dt,round(hours*3600/dt)) or not 0<hours<=24: raise ValueError('duty grid')
     active=(np.arange(N)*dt<180*DAY)&(np.arange(N)*dt%DAY<hours*3600)
+    if power_profile_W is not None:
+        demand=np.asarray(power_profile_W,dtype=float)
+        if annual_target_kWh is not None or demand.shape!=(N,) or not np.all(np.isfinite(demand)) or np.any(demand<0) or np.any(demand[~active]!=0):
+            raise ValueError('invalid power profile')
+    else:
+        demand=None
     ids=np.flatnonzero(active); depth=np.array([(c.a[2]+c.b[2])/2 for c in cells]); L=np.array([c.length for c in cells]); T=natural(depth[None,:],day0+t[:,None]/DAY)
     H,tail=periodic_kernel(cells,dt,years,order=order); K=rfft(H,axis=0)
     B=np.zeros((n,n)); offset=np.zeros(n); counts=np.zeros(n,int)
@@ -62,9 +70,19 @@ def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8
     def conv(q,K=K):return irfft(np.einsum('fij,fj->fi',K,rfft(q,axis=0)),n=N,axis=0)
     def full(x):
         q=np.zeros((N,n));q[ids]=x.reshape(-1,n);return q
-    def matvec(x):return (x.reshape(-1,n)+conv(full(x))[ids]@B.T).ravel()
-    M=np.linalg.inv(np.eye(n)+B@H[0]); pre=LinearOperator((len(ids)*n,)*2,matvec=lambda x:(x.reshape(-1,n)@M.T).ravel())
-    rhs=(T[ids]@B.T+offset).ravel(); op=LinearOperator(pre.shape,matvec=matvec)
+    if demand is not None:
+        # Eliminate the scalar common inlet from q=B@(wall-tin) and L@q=P.
+        b=B.sum(axis=1); conductance=float(L@b)
+        if not np.isfinite(conductance) or conductance<=0:
+            raise RuntimeError('invalid power sensitivity')
+        effective=B-np.outer(b,L@B)/conductance
+        rhs=(T[ids]@effective.T+np.outer(demand[ids],b)/conductance).ravel()
+    else:
+        effective=B
+        rhs=(T[ids]@B.T+offset).ravel()
+    def matvec(x):return (x.reshape(-1,n)+conv(full(x))[ids]@effective.T).ravel()
+    M=np.linalg.inv(np.eye(n)+effective@H[0]); pre=LinearOperator((len(ids)*n,)*2,matvec=lambda x:(x.reshape(-1,n)@M.T).ravel())
+    op=LinearOperator(pre.shape,matvec=matvec)
     def linear_solve(b):
         x,info=gmres(op,b,M=pre,rtol=1e-9,atol=1e-10,restart=40,maxiter=100)
         if info!=0:raise RuntimeError('periodic solve failed: '+str(info))
@@ -80,20 +98,33 @@ def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8
         if not np.isfinite(slope) or slope>=0:raise RuntimeError('invalid energy sensitivity')
         change=(annual_target_kWh-float((x.reshape(-1,n)@L).sum()*dt/3.6e6))/slope
         tin+=change; x+=change*dx; rhs+=change*drhs
-    if inlet_bounds is not None:
-        low,high=inlet_bounds
-        if not np.isfinite(low+high) or low>high or not low<=tin<=high:
-            raise ValueError('inlet outside specified bounds')
     q=full(x); wall=T-conv(q); err=np.max(abs(matvec(x)-rhs)); powers=q@L
+    if demand is not None:
+        inlet=(wall[ids]@(L@B)-demand[ids])/conductance
+        if not np.allclose(powers,demand,rtol=1e-8,atol=1e-6):
+            raise RuntimeError('power profile residual')
+    else:
+        inlet=np.full(len(ids),tin)
+    def enforce(bounds,values,label):
+        if bounds is not None:
+            low,high=bounds
+            if not np.isfinite(low+high) or low>high or not np.all((values>=low)&(values<=high)):
+                raise ValueError(label+' outside specified bounds')
+    enforce(inlet_bounds,inlet,'inlet')
     energy=powers.sum()*dt/3.6e6; power=[]; balance=0.; outlet=[]
     for ix,p in paths:
         ix=np.asarray(ix); local=[cells[i] for i in ix]; lp=L[ix]; pp=q[:,ix]@lp
-        power.append(pp);outlet.append(tin+pp[ids]/(flow*3.8e6))
-        for j in ids:
-            r=solve(local,p,np.zeros((len(ix),len(ix))),wall[j,ix],tin,flow)
+        power.append(pp);outlet.append(inlet+pp[ids]/(flow*3.8e6))
+        for m,j in enumerate(ids):
+            r=solve(local,p,np.zeros((len(ix),len(ix))),wall[j,ix],inlet[m],flow)
             balance=max(balance,abs(r['power']-pp[j]),abs(r['balance']))
     horizontal=np.array([c.a[2]==c.b[2] for c in cells]); result=dict(annual_kWh=float(energy),peak_W=float(powers.max()),min_active_W=float(powers[ids].min()),winter_end_W=float(powers[ids[np.argmin(abs(t[ids]/DAY+day0))]]),horizontal_kWh=float((q[:,horizontal]@L[horizontal]).sum()*dt/3.6e6),vertical_kWh=float((q[:,~horizontal]@L[~horizontal]).sum()*dt/3.6e6),min_wall_C=float(wall.min()),min_active_wall_C=float(wall[ids].min()),min_outlet_C=float(np.min(outlet)),max_outlet_C=float(np.max(outlet)),residual=float(err),energy_balance_W=float(balance),tail_wall_bound_K=float(np.max(np.abs(tail)@np.ptp(q,axis=0))),module_kWh=[float(p.sum()*dt/3.6e6) for p in power])
-    result.update(inlet_C=float(tin),active_mean_W=float(powers[ids].mean()),hours_per_day=hours,
+    enforce(outlet_bounds,np.asarray(outlet),'outlet')
+    result.update(inlet_C=float(tin) if demand is None else None,
+                  min_inlet_C=float(inlet.min()),max_inlet_C=float(inlet.max()),
+                  min_module_active_W=float(min(p[ids].min() for p in power)),
+                  profile_error_W=None if demand is None else float(np.max(abs(powers-demand))),
+                  active_mean_W=float(powers[ids].mean()),hours_per_day=hours,
                   annual_target_kWh=annual_target_kWh)
     if annual_target_kWh is not None and not np.isclose(energy,annual_target_kWh,rtol=1e-8,atol=1e-7):
         raise RuntimeError('annual energy target residual')

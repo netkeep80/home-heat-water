@@ -40,3 +40,49 @@ r=periodic(c,p,years=1,annual_target_kWh=1200,points=pts)
 assert abs(r['annual_kWh']-1200)<1e-6 and r['energy_balance_W']<1e-4
 assert len(r['module_kWh'])==4 and abs(sum(r['module_kWh'])-1200)<1e-6
 print('GeoField M3-B2: PASS (sub-bin frost, lattice, energy normalization, independent replay, bounds, coupled field)')
+
+# M3-B2 R2: direct inverse of the periodic one-cell energy and wall equations.
+from geofield_periodic import Cell,periodic_kernel,natural,DAY,YEAR
+from scipy.fft import rfft,irfft
+cell=Cell((0,0,1),(0,0,3),.02,.2)
+c=[cell]; p=[([0],[(0,True)])]; dt=DAY
+demand=np.zeros(365); demand[:180]=np.linspace(10,30,180)
+r=periodic(c,p,dt=dt,hours=24,years=1,power_profile_W=demand)
+H,_=periodic_kernel(c,dt,years=1)
+q=demand/2
+wall=natural(2.,-90+np.arange(1,366))-irfft(rfft(q)*rfft(H[:,0,0]),n=365)
+expected=wall[:180]-.2*q[:180]-demand[:180]/(2*190)
+assert np.isclose(r['min_inlet_C'],expected.min(),atol=1e-7)
+assert np.isclose(r['max_inlet_C'],expected.max(),atol=1e-7)
+assert r['profile_error_W']<1e-6 and r['energy_balance_W']<1e-4
+assert np.isclose(r['annual_kWh'],demand.sum()*24/1000)
+for kwargs in [dict(inlet_bounds=(100,101)),dict(outlet_bounds=(100,101)),dict(annual_target_kWh=300)]:
+    try: periodic(c,p,dt=dt,hours=24,years=1,power_profile_W=demand,**kwargs)
+    except ValueError: pass
+    else: raise AssertionError('infeasible or conflicting input accepted')
+for invalid in [np.full(365,-1.),np.ones(365),np.zeros(364),np.full(365,np.nan)]:
+    try: periodic(c,p,dt=dt,hours=24,years=1,power_profile_W=invalid)
+    except ValueError: pass
+    else: raise AssertionError('invalid demand accepted')
+# Equal energy and exactly equal daily power for all active bins, not just annual integral.
+# Coarse grid for the native smoke experiment; no ecological acceptance.
+import json
+for hours in [8,24]:
+    c,p,pts=lattice_modules(1,16,mesh=7.5)
+    dt=28800.; t=np.arange(round(YEAR/dt))*dt
+    active=(t<180*DAY)&(t%DAY<hours*3600)
+    demand=np.where(active,300000/(180*hours),0.)
+    r=periodic(c,p,dt=dt,years=2,hours=hours,power_profile_W=demand,points=pts)
+    assert r['profile_error_W']<1e-6 and r['energy_balance_W']<1e-4
+    assert np.isclose(r['annual_kWh'],300,atol=1e-7)
+    assert np.isclose(r['min_active_W'],300000/(180*hours),atol=1e-6)
+    assert np.isclose(r['peak_W'],300000/(180*hours),atol=1e-6)
+    print('M3-B2 R2 equal power scenario:',json.dumps(r,allow_nan=False))
+# Two-by-two coupled paths, total demand only; no forced uniform branch allocation.
+c,p,pts=lattice_modules(2,16,mesh=15.)
+t=np.arange(round(YEAR/28800))*28800
+demand=np.where((t<180*DAY)&(t%DAY<28800),4*300000/(180*8),0.)
+r=periodic(c,p,years=1,power_profile_W=demand)
+assert r['profile_error_W']<1e-6 and r['energy_balance_W']<1e-4
+assert np.isclose(sum(r['module_kWh']),1200,atol=1e-6)
+print('GeoField M3-B2 R2: PASS (power profile, analytical inverse, bounds, equal energy, multiple paths)')
