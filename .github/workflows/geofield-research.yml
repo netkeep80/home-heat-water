@@ -14,3 +14,4 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/geofield"
           "$RUNNER_TEMP/geofield/bin/pip" install -r research/geofield/requirements.txt
           "$RUNNER_TEMP/geofield/bin/python" tests/geofield_screening.py
+          "$RUNNER_TEMP/geofield/bin/python" tests/geofield_m3.py

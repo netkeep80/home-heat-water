@@ -30,3 +30,11 @@ relations:
     target:
       kind: artifact
       path: ".github/workflows/geofield-research.yml"
+  - predicates: [documents]
+    target:
+      kind: artifact
+      path: "research/geofield/geofield_m3.py"
+  - predicates: [verified_by]
+    target:
+      kind: artifact
+      path: "tests/geofield_m3.py"

@@ -144,7 +144,7 @@
           {
             "source_id": "requirement-HW-GEO-RESEARCH",
             "algorithm": "sha256",
-            "digest": "0f0afaea7704097610bff46b8d9edddc9ed31b1bf2c9e4c31e3aafbe06bbea71"
+            "digest": "20e61133632e851a2c1a988273bf31143cd318908af1e5d1bc2eafe09572783b"
           },
           {
             "source_id": "requirement-HW-HEAT",
