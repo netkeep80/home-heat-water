@@ -162,3 +162,34 @@ r49=periodic(c,p,years=2,power_profile_W=demand,points=pts,lattice=(7,16),compac
 assert r49['profile_error_W']<1e-5 and r49['energy_balance_W']<1e-4
 assert np.isclose(sum(r49['module_kWh']),14700,atol=1e-5)
 print('M3-B2 R4 field49:',json.dumps(dict(seconds=perf_counter()-start,**r49),allow_nan=False))
+
+# M3-B2 R5: independent fixed-profile bound for the old history.
+# Compare the computed contribution of years 2..16 to their annual-mean replacement.
+# Its difference has the same bound as the infinite tail (endpoints are whole years).
+from geofield_periodic import tail_variation_bound
+c=[Cell((0,0,1),(0,0,16),.0285,.2)]
+pts=[[0,0,8.5],[16,0,1],[0,0,0]]
+H2,_=periodic_kernel(c,DAY,2,points=pts)
+H16,_=periodic_kernel(c,DAY,16,points=pts)
+q=(np.sin(2*np.pi*np.arange(365)/365)+.4*np.cos(4*np.pi*np.arange(365)/365))[:,None]
+delta=irfft(np.einsum('fij,fj->fi',rfft(H16-H2,axis=0),rfft(q,axis=0)),n=365,axis=0)
+bound=tail_variation_bound(c,2,np.ptp(q,axis=0))
+assert np.max(abs(delta))<=bound
+assert tail_variation_bound(c,2,[0])==0
+assert np.isclose(tail_variation_bound(c,8,[1])/tail_variation_bound(c,2,[1]),1/8)
+# Independent numerical integration of the point-impulse derivative envelope.
+from scipy.integrate import quad
+for beta in [0.,.1,1.,10.,100.]:
+    # ages scaled to cutoff A=1
+    val=quad(lambda u: abs(-1.5+beta/u)*np.exp(-beta/u)*u**(-2.5),1,np.inf)[0]
+    assert val<=1+2/(3*np.e)+1e-10
+print('GeoField M3-B2 R5: PASS (old-tail fixed-profile bound)')
+# Vary memory independently of grid for nine modules; use same target and geometry.
+c,p,pts=lattice_modules(3,16,mesh=7.5)
+t=np.arange(round(YEAR/28800))*28800
+demand=np.where((t<180*DAY)&(t%DAY<28800),9*300000/(180*8),0.)
+for years in [2,8,16]:
+    start=perf_counter()
+    rr=periodic(c,p,years=years,power_profile_W=demand,points=pts,lattice=(3,16),compact=True)
+    assert rr['profile_error_W']<1e-5 and rr['energy_balance_W']<1e-4
+    print('M3-B2 R5 memory:',json.dumps(dict(years=years,seconds=perf_counter()-start,**rr),allow_nan=False))

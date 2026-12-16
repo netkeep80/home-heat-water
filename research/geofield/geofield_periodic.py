@@ -41,6 +41,25 @@ def periodic_kernel(cells, dt, years=2, points=None, order=32, k=1.5, alpha=.7e-
     H+=tail[None,:,:]/N
     return H,tail
 
+def tail_variation_bound(cells, years, flux_range, k=1.5, alpha=.7e-6):
+    """Uniform fixed-profile bound for replacing old periodic history by its mean.
+
+    Applies to the exact finite-line kernel with time-independent radial
+    regularization. It bounds neither quadrature nor feedback of the solution.
+    Integrate the absolute time derivative of each direct/image impulse kernel.
+    """
+    ranges=np.asarray(flux_range,dtype=float)
+    if ranges.shape!=(len(cells),) or not np.all(np.isfinite(ranges)) or np.any(ranges<0) or not np.isfinite(years) or years<=0 or min(k,alpha)<=0:
+        raise ValueError('invalid tail bound inputs')
+    # point impulse = sqrt(alpha)/(k*(4*pi)^1.5) * t^-1.5 * exp(-beta/t)
+    C=np.sqrt(alpha)/(k*(4*np.pi)**1.5)
+    age=years*YEAR
+    # primitive of a zero-mean periodic signal starting at age has
+    # absolute value <= YEAR * range/4; both direct and image included.
+    return float((YEAR/4)*2*C*(1+2/(3*np.e)) * age**(-1.5)
+                 * (np.array([c.length for c in cells])@ranges))
+
+
 def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8,points=None,order=32,annual_target_kWh=None,inlet_bounds=None,power_profile_W=None,outlet_bounds=None,lattice=None,compact=False):
     """Separate hydraulic paths, jointly coupled soil. Repeated year, fixed inlet.
     Each path is (indices into global cells, local path). No off-state fluid exchange.
@@ -132,7 +151,8 @@ def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8
                   min_module_active_W=float(min(p[ids].min() for p in power)),
                   profile_error_W=None if demand is None else float(np.max(abs(powers-demand))),
                   active_mean_W=float(powers[ids].mean()),hours_per_day=hours,
-                  annual_target_kWh=annual_target_kWh,thermal_spectrum_bytes=int(storage),compact=compact)
+                  annual_target_kWh=annual_target_kWh,thermal_spectrum_bytes=int(storage),compact=compact,
+                  tail_variation_bound_K=tail_variation_bound(cells,years,np.ptp(q,axis=0)))
     if annual_target_kWh is not None and not np.isclose(energy,annual_target_kWh,rtol=1e-8,atol=1e-7):
         raise RuntimeError('annual energy target residual')
     if points is not None:
