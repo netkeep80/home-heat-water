@@ -38,6 +38,10 @@
     {
       "heading": "GeoField — исследование геотермального теплоснабжения",
       "body": "[Исходная контрольная точка M2](docs/70-geofield-research.md) · [Issue #38](https://github.com/netkeep80/home-heat-water/issues/38). Модульное поле и экологически устойчивый теплосъём; не разрешение на монтаж."
+    },
+    {
+      "heading": "ANet Memory",
+      "body": "Контекст между чатами: `.anet/memory.json` → [корень памяти #56](https://github.com/netkeep80/home-heat-water/issues/56) → проверенная краткая сводка в Library; подробности только по необходимости. Действующий план и NEXT — [#38](https://github.com/netkeep80/home-heat-water/issues/38). GitHub остаётся источником истины."
     }
   ],
   "requirement_ids": [
