@@ -16,3 +16,4 @@ jobs:
           "$RUNNER_TEMP/geofield/bin/python" tests/geofield_screening.py
           "$RUNNER_TEMP/geofield/bin/python" tests/geofield_m3.py
           "$RUNNER_TEMP/geofield/bin/python" tests/geofield_periodic.py
+          "$RUNNER_TEMP/geofield/bin/python" tests/geofield_m3b2.py

@@ -41,9 +41,10 @@ def periodic_kernel(cells, dt, years=2, points=None, order=32, k=1.5, alpha=.7e-
     H+=tail[None,:,:]/N
     return H,tail
 
-def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8,points=None,order=32):
+def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8,points=None,order=32,annual_target_kWh=None,inlet_bounds=None):
     """Separate hydraulic paths, jointly coupled soil. Repeated year, fixed inlet.
     Each path is (indices into global cells, local path). No off-state fluid exchange.
+    Optional annual energy target determines a common constant inlet; it is not a heat-pump controller.
     """
     N=round(YEAR/dt); n=len(cells); t=np.arange(1,N+1)*dt
     if not np.isclose(DAY/dt,round(DAY/dt)) or not np.isclose(hours*3600/dt,round(hours*3600/dt)) or not 0<hours<=24: raise ValueError('duty grid')
@@ -64,8 +65,25 @@ def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8
     def matvec(x):return (x.reshape(-1,n)+conv(full(x))[ids]@B.T).ravel()
     M=np.linalg.inv(np.eye(n)+B@H[0]); pre=LinearOperator((len(ids)*n,)*2,matvec=lambda x:(x.reshape(-1,n)@M.T).ravel())
     rhs=(T[ids]@B.T+offset).ravel(); op=LinearOperator(pre.shape,matvec=matvec)
-    x,info=gmres(op,rhs,M=pre,rtol=1e-9,atol=1e-10,restart=40,maxiter=100)
-    if info!=0:raise RuntimeError('periodic solve failed: '+str(info))
+    def linear_solve(b):
+        x,info=gmres(op,b,M=pre,rtol=1e-9,atol=1e-10,restart=40,maxiter=100)
+        if info!=0:raise RuntimeError('periodic solve failed: '+str(info))
+        return x
+    x=linear_solve(rhs)
+    if annual_target_kWh is not None:
+        if not np.isfinite(annual_target_kWh) or annual_target_kWh<=0:
+            raise ValueError('annual target must be positive and finite')
+        # Fluid equations are translation invariant: q(T,tin)=B@(T-tin).
+        drhs=np.broadcast_to(-B.sum(axis=1),(len(ids),n)).ravel()
+        dx=linear_solve(drhs)
+        slope=float((dx.reshape(-1,n)@L).sum()*dt/3.6e6)
+        if not np.isfinite(slope) or slope>=0:raise RuntimeError('invalid energy sensitivity')
+        change=(annual_target_kWh-float((x.reshape(-1,n)@L).sum()*dt/3.6e6))/slope
+        tin+=change; x+=change*dx; rhs+=change*drhs
+    if inlet_bounds is not None:
+        low,high=inlet_bounds
+        if not np.isfinite(low+high) or low>high or not low<=tin<=high:
+            raise ValueError('inlet outside specified bounds')
     q=full(x); wall=T-conv(q); err=np.max(abs(matvec(x)-rhs)); powers=q@L
     energy=powers.sum()*dt/3.6e6; power=[]; balance=0.; outlet=[]
     for ix,p in paths:
@@ -75,9 +93,16 @@ def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8
             r=solve(local,p,np.zeros((len(ix),len(ix))),wall[j,ix],tin,flow)
             balance=max(balance,abs(r['power']-pp[j]),abs(r['balance']))
     horizontal=np.array([c.a[2]==c.b[2] for c in cells]); result=dict(annual_kWh=float(energy),peak_W=float(powers.max()),min_active_W=float(powers[ids].min()),winter_end_W=float(powers[ids[np.argmin(abs(t[ids]/DAY+day0))]]),horizontal_kWh=float((q[:,horizontal]@L[horizontal]).sum()*dt/3.6e6),vertical_kWh=float((q[:,~horizontal]@L[~horizontal]).sum()*dt/3.6e6),min_wall_C=float(wall.min()),min_active_wall_C=float(wall[ids].min()),min_outlet_C=float(np.min(outlet)),max_outlet_C=float(np.max(outlet)),residual=float(err),energy_balance_W=float(balance),tail_wall_bound_K=float(np.max(np.abs(tail)@np.ptp(q,axis=0))),module_kWh=[float(p.sum()*dt/3.6e6) for p in power])
+    result.update(inlet_C=float(tin),active_mean_W=float(powers[ids].mean()),hours_per_day=hours,
+                  annual_target_kWh=annual_target_kWh)
+    if annual_target_kWh is not None and not np.isclose(energy,annual_target_kWh,rtol=1e-8,atol=1e-7):
+        raise RuntimeError('annual energy target residual')
     if points is not None:
         P,ptail=periodic_kernel(cells,dt,years,points,order); anomaly=conv(q,rfft(P,axis=0)); natural_T=natural(np.array(points)[None,:,2],day0+t[:,None]/DAY); actual=natural_T-anomaly
-        result.update(root_max_cooling_K=float(anomaly.max()),root_max_extra_frozen_hours=float(np.max(np.sum((actual<0)&(natural_T>=0),axis=0))*dt/3600),root_new_frost_points=int(np.sum(np.any((actual<0)&(natural_T>=0),axis=0))),root_tail_bound_K=float(np.max(np.abs(ptail)@np.ptp(q,axis=0))))
+        # Interpolate zero crossings between samples of the repeated year; not latent-heat physics.
+        extra=extra_negative_hours(natural_T,actual,dt)
+        result.update(root_interpolated_extra_negative_hours=float(extra.max()),
+                      root_points_with_extra_negative_time=int(np.sum(extra>1e-9)),root_max_cooling_K=float(anomaly.max()),root_max_extra_frozen_hours=float(np.max(np.sum((actual<0)&(natural_T>=0),axis=0))*dt/3600),root_new_frost_points=int(np.sum(np.any((actual<0)&(natural_T>=0),axis=0))),root_tail_bound_K=float(np.max(np.abs(ptail)@np.ptp(q,axis=0))))
     return result
 
 def array_module(spacing=None, **kw):
@@ -85,3 +110,35 @@ def array_module(spacing=None, **kw):
     if spacing is not None:
         shift=np.array([spacing,0,0]);cells+= [Cell(tuple(np.array(c.a)+shift),tuple(np.array(c.b)+shift),c.radius,c.rb,c.cross) for c in cells];paths.append((list(range(n,2*n)),p))
     return cells,paths
+
+
+def extra_negative_hours(natural_T,actual_T,dt):
+    """Duration of actual < 0 and natural >= 0, with periodic linear interpolation.
+    Arrays [time,receiver]. This is a temperature diagnostic, not phase change.
+    """
+    natural_T=np.asarray(natural_T,dtype=float);actual_T=np.asarray(actual_T,dtype=float)
+    if natural_T.shape!=actual_T.shape or natural_T.ndim!=2 or len(natural_T)<2 or dt<=0 or not np.isfinite(dt) or not np.all(np.isfinite(natural_T)) or not np.all(np.isfinite(actual_T)):
+        raise ValueError('invalid temperature grid')
+    def interval(x):
+        y=np.roll(x,-1,axis=0); down=(x>=0)&(y<0); up=(x<0)&(y>=0)
+        crossing=np.divide(x,x-y,out=np.zeros_like(x),where=down|up)
+        lo=np.where(down,crossing,0.);hi=np.where(up,crossing,np.where((x>=0)&(y>=0),0.,1.))
+        return lo,hi
+    a,b=interval(actual_T);c,d=interval(natural_T)
+    return (np.maximum(0.,b-a-np.maximum(0.,np.minimum(b,d)-np.maximum(a,c)))).sum(axis=0)*dt/3600
+
+
+def lattice_modules(side,spacing,**kw):
+    """Finite triangular lattice, same orientation of each module, no common feeders."""
+    if not isinstance(side,int) or side<1 or spacing<=2*kw.get('a',4.):
+        raise ValueError('invalid lattice geometry')
+    base,path=module(**kw);cells=[];paths=[];points=[]
+    a=kw.get('a',4.)
+    for i in range(side):
+        for j in range(side):
+            shift=np.array([spacing*(i+j/2),spacing*np.sqrt(3)*j/2,0.])
+            first=len(cells)
+            cells.extend(Cell(tuple(np.array(c.a)+shift),tuple(np.array(c.b)+shift),c.radius,c.rb,c.cross) for c in base)
+            paths.append((list(range(first,len(cells))),path))
+            points.extend((np.array(p)+shift).tolist() for p in [(a/2,.15,.5),(a/2,.15,1.),(a,.15,1.),(a,.15,2.)])
+    return cells,paths,points

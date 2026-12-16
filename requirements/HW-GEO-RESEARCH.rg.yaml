@@ -50,3 +50,11 @@ relations:
     target:
       kind: artifact
       path: "tests/geofield_periodic.py"
+  - predicates: [documents]
+    target:
+      kind: artifact
+      path: "research/geofield/experiment_m3b2.py"
+  - predicates: [verified_by]
+    target:
+      kind: artifact
+      path: "tests/geofield_m3b2.py"
