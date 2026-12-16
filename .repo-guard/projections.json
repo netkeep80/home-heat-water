@@ -153,7 +153,7 @@
           {
             "source_id": "requirement-HW-PROCESS",
             "algorithm": "sha256",
-            "digest": "b7d6e56015dc1dbf8ef12ee6a0e856b0775176769a56059cfb36efec6821e5ba"
+            "digest": "94f394f8652dec576a35ddc7c1c1f77d515805a7cd74cd185c887bdbd8751f43"
           },
           {
             "source_id": "requirement-HW-SUMMER-CIRC",
@@ -173,7 +173,7 @@
         "configuration_digest": "3c577edc5aacbc317eff86a776781e7201efbadf4d06f35b3bbaf6fb35e97fdf",
         "output_identity": {
           "algorithm": "sha256",
-          "digest": "66215f57d31f93ec98ea4d55ae69458f5e6e2f106297610a8d6ad4aff39be300"
+          "digest": "e8e2d47afbfb246733c2aea5eeaa7c36a694ec7068bc51eea04cf7bad0349f4f"
         },
         "evidence": []
       },
