@@ -17,11 +17,11 @@ jobs:
       - run: npm run check
       - run: node scripts/render-readme.mjs --check
       - run: npm run scenarios
-      - name: Checkout pinned RepoGuard v6.0.0 compiler for MDDB materialization replay
+      - name: Checkout pinned RepoGuard v6.3.0 compiler for MDDB materialization replay
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: netkeep80/repo-guard
-          ref: b8aaf22b11d8f045bc47b78f0a2a0808ae208b71
+          ref: e6525dc4033f08e7c8b04f2a4695b529f6a0a2eb
           path: .repo-guard-v6
           persist-credentials: false
       - name: Verify README is a real RepoGuard v6 generated Projection
@@ -33,3 +33,11 @@ jobs:
           CURRENT_HEAD="$(git rev-parse HEAD)"
           node .repo-guard-v6/dist/repo-guard.mjs --repo-root "$GITHUB_WORKSPACE" build             --base "$CURRENT_HEAD" --head "$CURRENT_HEAD"             --outputs "$RUNNER_TEMP/readme-outputs.json"
           node scripts/render-readme.mjs --check
+      - name: Verify native skill synchronization is idempotent
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .repo-guard-v6 rev-parse HEAD)" = "e6525dc4033f08e7c8b04f2a4695b529f6a0a2eb"
+          node .repo-guard-v6/dist/repo-guard.mjs --repo-root "$GITHUB_WORKSPACE" sync-skill
+          git diff --exit-code HEAD -- .agents/skills/repo-guard-requirements/
+          test -z "$(git status --porcelain --untracked-files=all -- .agents/skills/repo-guard-requirements/)"
