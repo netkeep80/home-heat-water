@@ -41,7 +41,7 @@ def periodic_kernel(cells, dt, years=2, points=None, order=32, k=1.5, alpha=.7e-
     H+=tail[None,:,:]/N
     return H,tail
 
-def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8,points=None,order=32,annual_target_kWh=None,inlet_bounds=None,power_profile_W=None,outlet_bounds=None):
+def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8,points=None,order=32,annual_target_kWh=None,inlet_bounds=None,power_profile_W=None,outlet_bounds=None,lattice=None):
     """Separate hydraulic paths, jointly coupled soil. Repeated year, fixed inlet.
     Each path is (indices into global cells, local path). No off-state fluid exchange.
     Optional annual energy target determines a common constant inlet. Alternatively a nonnegative
@@ -58,7 +58,9 @@ def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8
     else:
         demand=None
     ids=np.flatnonzero(active); depth=np.array([(c.a[2]+c.b[2])/2 for c in cells]); L=np.array([c.length for c in cells]); T=natural(depth[None,:],day0+t[:,None]/DAY)
-    H,tail=periodic_kernel(cells,dt,years,order=order); K=rfft(H,axis=0)
+    kernel = periodic_kernel if lattice is None else lambda c,d,y,points=None,order=32: lattice_kernel(c,d,y,lattice,points,order)
+    H,tail=kernel(cells,dt,years,order=order); H0=H[0].copy()
+    K=rfft(H,axis=0); del H
     B=np.zeros((n,n)); offset=np.zeros(n); counts=np.zeros(n,int)
     for ix,p in paths:
         ix=np.asarray(ix); counts[ix]+=1; local=[cells[i] for i in ix]; z=np.zeros((len(ix),len(ix)))
@@ -81,7 +83,7 @@ def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8
         effective=B
         rhs=(T[ids]@B.T+offset).ravel()
     def matvec(x):return (x.reshape(-1,n)+conv(full(x))[ids]@effective.T).ravel()
-    M=np.linalg.inv(np.eye(n)+effective@H[0]); pre=LinearOperator((len(ids)*n,)*2,matvec=lambda x:(x.reshape(-1,n)@M.T).ravel())
+    M=np.linalg.inv(np.eye(n)+effective@H0); pre=LinearOperator((len(ids)*n,)*2,matvec=lambda x:(x.reshape(-1,n)@M.T).ravel())
     op=LinearOperator(pre.shape,matvec=matvec)
     def linear_solve(b):
         x,info=gmres(op,b,M=pre,rtol=1e-9,atol=1e-10,restart=40,maxiter=100)
@@ -129,7 +131,9 @@ def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8
     if annual_target_kWh is not None and not np.isclose(energy,annual_target_kWh,rtol=1e-8,atol=1e-7):
         raise RuntimeError('annual energy target residual')
     if points is not None:
-        P,ptail=periodic_kernel(cells,dt,years,points,order); anomaly=conv(q,rfft(P,axis=0)); natural_T=natural(np.array(points)[None,:,2],day0+t[:,None]/DAY); actual=natural_T-anomaly
+        P,ptail=kernel(cells,dt,years,points,order); PK=rfft(P,axis=0); del P
+        anomaly=conv(q,PK); del PK
+        natural_T=natural(np.array(points)[None,:,2],day0+t[:,None]/DAY); actual=natural_T-anomaly
         # Interpolate zero crossings between samples of the repeated year; not latent-heat physics.
         extra=extra_negative_hours(natural_T,actual,dt)
         result.update(root_interpolated_extra_negative_hours=float(extra.max()),
@@ -173,3 +177,49 @@ def lattice_modules(side,spacing,**kw):
             paths.append((list(range(first,len(cells))),path))
             points.extend((np.array(p)+shift).tolist() for p in [(a/2,.15,.5),(a/2,.15,1.),(a,.15,1.),(a,.15,2.)])
     return cells,paths,points
+
+
+def lattice_kernel(cells,dt,years,lattice,points=None,order=32):
+    """Reuse the existing kernel on translation-equivalent blocks of a finite array.
+
+    lattice=(side,spacing), ordering exactly as lattice_modules. Explicit geometry
+    validation before reuse, with 1e-10 m absolute coordinate tolerance.
+    No periodic spatial boundary, no neglect of any pair. Dense output remains.
+    """
+    side,spacing=lattice
+    if not isinstance(side,int) or side<1 or not np.isfinite(spacing) or spacing<=0:
+        raise ValueError('invalid lattice')
+    count=side**2
+    if not cells or len(cells)%count:
+        raise ValueError('invalid lattice cell count')
+    n=len(cells)//count; base=cells[:n]
+    shifts=np.array([[spacing*(i+j/2),spacing*np.sqrt(3)*j/2,0.] for i in range(side) for j in range(side)])
+    for m,shift in enumerate(shifts):
+        for c,b in zip(cells[m*n:(m+1)*n],base):
+            if (not np.allclose(c.a,np.array(b.a)+shift,rtol=0,atol=1e-10)
+                or not np.allclose(c.b,np.array(b.b)+shift,rtol=0,atol=1e-10)
+                or (c.radius,c.rb,c.cross)!=(b.radius,b.rb,b.cross)):
+                raise ValueError('nonidentical lattice geometry')
+    if points is None:
+        X=np.array([(np.array(c.a)+c.b)/2 for c in base])
+    else:
+        points=np.asarray(points,dtype=float)
+        if points.ndim!=2 or points.shape[1]!=3 or not len(points) or len(points)%count:
+            raise ValueError('invalid lattice points')
+        X=points[:len(points)//count]
+        for m,shift in enumerate(shifts):
+            if not np.allclose(points[m*len(X):(m+1)*len(X)],X+shift,rtol=0,atol=1e-10):
+                raise ValueError('nonidentical lattice receivers')
+    N=round(YEAR/dt); nr=len(X)
+    H=np.empty((N,count*nr,count*n)); tail=np.empty((count*nr,count*n))
+    for di in range(1-side,side):
+        for dj in range(1-side,side):
+            shift=np.array([spacing*(di+dj/2),spacing*np.sqrt(3)*dj/2,0.])
+            shifted=[Cell(tuple(np.array(c.a)+shift),tuple(np.array(c.b)+shift),c.radius,c.rb,c.cross) for c in base]
+            block,rest=periodic_kernel(shifted,dt,years,points=X,order=order)
+            for i in range(max(0,-di),min(side,side-di)):
+                for j in range(max(0,-dj),min(side,side-dj)):
+                    a=i*side+j; b=(i+di)*side+j+dj
+                    rows=slice(a*nr,(a+1)*nr); cols=slice(b*n,(b+1)*n)
+                    H[:,rows,cols]=block; tail[rows,cols]=rest
+    return H,tail

@@ -86,3 +86,35 @@ r=periodic(c,p,years=1,power_profile_W=demand)
 assert r['profile_error_W']<1e-6 and r['energy_balance_W']<1e-4
 assert np.isclose(sum(r['module_kWh']),1200,atol=1e-6)
 print('GeoField M3-B2 R2: PASS (power profile, analytical inverse, bounds, equal energy, multiple paths)')
+
+# M3-B2 R3: translated blocks must reproduce the existing dense kernel.
+from geofield_periodic import lattice_kernel
+from dataclasses import replace
+c,p,pts=lattice_modules(2,16,mesh=15.)
+for receivers in [None,pts]:
+    direct,dtail=periodic_kernel(c,DAY,years=1,points=receivers)
+    blocks,btail=lattice_kernel(c,DAY,1,(2,16),points=receivers)
+    assert np.allclose(blocks,direct,rtol=1e-8,atol=1e-12)
+    assert np.allclose(btail,dtail,rtol=1e-8,atol=1e-12)
+broken=list(c); broken[-1]=replace(broken[-1],radius=.03)
+try: lattice_kernel(broken,DAY,1,(2,16))
+except ValueError: pass
+else: raise AssertionError('nonidentical geometry accepted')
+# Same physical field, same prescribed power, unchanged solver.
+t=np.arange(round(YEAR/28800))*28800
+demand=np.where((t<180*DAY)&(t%DAY<28800),4*300000/(180*8),0.)
+a=periodic(c,p,years=1,power_profile_W=demand,points=pts)
+b=periodic(c,p,years=1,power_profile_W=demand,points=pts,lattice=(2,16))
+for key in ['min_inlet_C','max_inlet_C','horizontal_kWh','vertical_kWh','root_max_cooling_K','root_tail_bound_K','root_interpolated_extra_negative_hours']:
+    assert np.isclose(a[key],b[key],rtol=1e-7,atol=1e-7),key
+assert np.allclose(a['module_kWh'],b['module_kWh'],rtol=1e-7,atol=1e-7)
+print('GeoField M3-B2 R3: PASS (direct kernel identity, geometry refusal, coupled replay)')
+# Coarse finite 25-module experiment, still a screening case, not ecological acceptance.
+from time import perf_counter
+c,p,pts=lattice_modules(5,16,mesh=15.)
+demand=np.where((t<180*DAY)&(t%DAY<28800),25*300000/(180*8),0.)
+start=perf_counter()
+r=periodic(c,p,years=2,power_profile_W=demand,points=pts,lattice=(5,16))
+assert r['profile_error_W']<1e-5 and r['energy_balance_W']<1e-4
+assert np.isclose(sum(r['module_kWh']),7500,atol=1e-5)
+print('M3-B2 R3 field25:',json.dumps(dict(seconds=perf_counter()-start,**r),allow_nan=False))
