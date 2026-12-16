@@ -109,7 +109,7 @@
           {
             "source_id": "presentation-model",
             "algorithm": "sha256",
-            "digest": "d7044f840ca15c68b49033aea156e2031d34aee52fb4e0ffac7aa6f870522593"
+            "digest": "2a73aea7c5542836dc0935af255c06c9680184044fe135e601a869c4608fc57f"
           },
           {
             "source_id": "renderer",
@@ -164,7 +164,7 @@
           {
             "source_id": "requirement-HW-PROCESS",
             "algorithm": "sha256",
-            "digest": "65bd8476aa363eefe7fd4b7b572ddf7c345dcb2d63f8c1093f6e1c4684f7f8e1"
+            "digest": "11b7c44cb8dc92c3a0d17f969e68064fcb399b0d3825bafd920b97486e6c715b"
           },
           {
             "source_id": "requirement-HW-SUMMER-CIRC",
@@ -184,7 +184,7 @@
         "configuration_digest": "3c577edc5aacbc317eff86a776781e7201efbadf4d06f35b3bbaf6fb35e97fdf",
         "output_identity": {
           "algorithm": "sha256",
-          "digest": "47d954bd67e78f3cf7f7196e0900163bffbf8cc47da6d1121e1286dbdde5537c"
+          "digest": "43c737d4aeb22bc50d08106d833a1bff8f79d9b3df262e4e69d47c6413043dcd"
         },
         "evidence": []
       },

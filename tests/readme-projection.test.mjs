@@ -25,8 +25,10 @@ test("source model contains no copied normative statements",()=>{
 test("generated README pins v6 and advertises the Pages URL",()=>{
  const body=renderReadme();
  assert.match(body,/github\.io\/home-heat-water\//);
- assert.match(body,/b8aaf22b11d8f045bc47b78f0a2a0808ae208b71/);
+ assert.match(body,/e6525dc4033f08e7c8b04f2a4695b529f6a0a2eb/);
  assert.ok(!body.includes("6490ddc499ce01fa35b854dd4afbe0996d444165"));
+ assert.ok(!body.includes("b8aaf22b11d8f045bc47b78f0a2a0808ae208b71"));
+ assert.match(body,/RepoGuard 6\.3\.0/);
 });
 test("a simulated README manual edit diverges from deterministic projection",()=>{
  assert.notEqual(renderReadme()+"unauthorized manual edit",read("README.md"));

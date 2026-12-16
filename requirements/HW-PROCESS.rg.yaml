@@ -1,6 +1,6 @@
 format: repo-guard/requirement-v1
 id: HW-PROCESS
-normative: "Изменения расчётного кода проекта должны сопровождаться исполняемыми предметными тестами; каждый ресурс проекта должен иметь явную причинную связь с требованиями, а RepoGuard должен использовать неизменяемую привязку к версии."
+normative: "Изменения расчётного кода проекта должны сопровождаться исполняемыми предметными тестами; каждый ресурс проекта должен иметь явную причинную связь с требованиями, а RepoGuard должен использовать неизменяемую привязку к версии. При подключении или обновлении RepoGuard проект должен получать полный комплект скила требований из той же закреплённой поставки с проверкой состава, байтов и повторной синхронизации без изменений."
 relations:
   - predicates: [derives_from]
     target:
@@ -70,3 +70,11 @@ relations:
     target:
       kind: artifact
       path: "tests/readme-projection.test.mjs"
+  - predicates: [requires]
+    target:
+      kind: artifact
+      path: ".agents/skills/repo-guard-requirements/SKILL.md"
+  - predicates: [requires]
+    target:
+      kind: artifact
+      path: ".agents/skills/repo-guard-requirements/references/examples.md"
