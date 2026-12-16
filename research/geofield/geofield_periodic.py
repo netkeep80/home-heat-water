@@ -1,6 +1,6 @@
 """M3-B1: annual periodic, signed coupled conduction; finite array, fixed surface."""
 import numpy as np
-from scipy.fft import rfft, irfft
+from scipy.fft import rfft, irfft, fft2, ifft2
 from scipy.special import erfc
 from scipy.sparse.linalg import LinearOperator, gmres
 from numpy.polynomial.legendre import leggauss
@@ -41,7 +41,7 @@ def periodic_kernel(cells, dt, years=2, points=None, order=32, k=1.5, alpha=.7e-
     H+=tail[None,:,:]/N
     return H,tail
 
-def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8,points=None,order=32,annual_target_kWh=None,inlet_bounds=None,power_profile_W=None,outlet_bounds=None,lattice=None):
+def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8,points=None,order=32,annual_target_kWh=None,inlet_bounds=None,power_profile_W=None,outlet_bounds=None,lattice=None,compact=False):
     """Separate hydraulic paths, jointly coupled soil. Repeated year, fixed inlet.
     Each path is (indices into global cells, local path). No off-state fluid exchange.
     Optional annual energy target determines a common constant inlet. Alternatively a nonnegative
@@ -58,9 +58,15 @@ def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8
     else:
         demand=None
     ids=np.flatnonzero(active); depth=np.array([(c.a[2]+c.b[2])/2 for c in cells]); L=np.array([c.length for c in cells]); T=natural(depth[None,:],day0+t[:,None]/DAY)
-    kernel = periodic_kernel if lattice is None else lambda c,d,y,points=None,order=32: lattice_kernel(c,d,y,lattice,points,order)
-    H,tail=kernel(cells,dt,years,order=order); H0=H[0].copy()
-    K=rfft(H,axis=0); del H
+    if compact and lattice is None: raise ValueError('compact mode requires lattice')
+    def operator(points=None):
+        if compact:
+            return lattice_operator(cells,dt,years,lattice,points,order)
+        H,tail=(periodic_kernel(cells,dt,years,points,order) if lattice is None else
+                lattice_kernel(cells,dt,years,lattice,points,order))
+        H0=H[0].copy(); K=rfft(H,axis=0); del H
+        return lambda q: irfft(np.einsum('fij,fj->fi',K,rfft(q,axis=0)),n=N,axis=0), H0, tail, K.nbytes
+    conv,H0,tail,storage=operator()
     B=np.zeros((n,n)); offset=np.zeros(n); counts=np.zeros(n,int)
     for ix,p in paths:
         ix=np.asarray(ix); counts[ix]+=1; local=[cells[i] for i in ix]; z=np.zeros((len(ix),len(ix)))
@@ -69,7 +75,6 @@ def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8
             basis=np.zeros(len(ix)); basis[j]=1
             B[ix,ix[j]]=solve(local,p,z,basis,tin,flow)['q']-offset[ix]
     if not np.all(counts==1):raise ValueError('paths must partition cells')
-    def conv(q,K=K):return irfft(np.einsum('fij,fj->fi',K,rfft(q,axis=0)),n=N,axis=0)
     def full(x):
         q=np.zeros((N,n));q[ids]=x.reshape(-1,n);return q
     if demand is not None:
@@ -127,12 +132,13 @@ def periodic(cells,paths,dt=28800.,years=2,tin=2.,flow=3/60000,day0=-90.,hours=8
                   min_module_active_W=float(min(p[ids].min() for p in power)),
                   profile_error_W=None if demand is None else float(np.max(abs(powers-demand))),
                   active_mean_W=float(powers[ids].mean()),hours_per_day=hours,
-                  annual_target_kWh=annual_target_kWh)
+                  annual_target_kWh=annual_target_kWh,thermal_spectrum_bytes=int(storage),compact=compact)
     if annual_target_kWh is not None and not np.isclose(energy,annual_target_kWh,rtol=1e-8,atol=1e-7):
         raise RuntimeError('annual energy target residual')
     if points is not None:
-        P,ptail=kernel(cells,dt,years,points,order); PK=rfft(P,axis=0); del P
-        anomaly=conv(q,PK); del PK
+        point_conv,_,ptail,point_storage=operator(points)
+        anomaly=point_conv(q); del point_conv
+        result['receiver_spectrum_bytes']=int(point_storage)
         natural_T=natural(np.array(points)[None,:,2],day0+t[:,None]/DAY); actual=natural_T-anomaly
         # Interpolate zero crossings between samples of the repeated year; not latent-heat physics.
         extra=extra_negative_hours(natural_T,actual,dt)
@@ -179,13 +185,8 @@ def lattice_modules(side,spacing,**kw):
     return cells,paths,points
 
 
-def lattice_kernel(cells,dt,years,lattice,points=None,order=32):
-    """Reuse the existing kernel on translation-equivalent blocks of a finite array.
-
-    lattice=(side,spacing), ordering exactly as lattice_modules. Explicit geometry
-    validation before reuse, with 1e-10 m absolute coordinate tolerance.
-    No periodic spatial boundary, no neglect of any pair. Dense output remains.
-    """
+def _lattice_geometry(cells,lattice,points):
+    """Validate translation-equivalence and return one source and receiver block."""
     side,spacing=lattice
     if not isinstance(side,int) or side<1 or not np.isfinite(spacing) or spacing<=0:
         raise ValueError('invalid lattice')
@@ -210,16 +211,60 @@ def lattice_kernel(cells,dt,years,lattice,points=None,order=32):
         for m,shift in enumerate(shifts):
             if not np.allclose(points[m*len(X):(m+1)*len(X)],X+shift,rtol=0,atol=1e-10):
                 raise ValueError('nonidentical lattice receivers')
-    N=round(YEAR/dt); nr=len(X)
-    H=np.empty((N,count*nr,count*n)); tail=np.empty((count*nr,count*n))
+    return side,spacing,base,X
+
+
+def _lattice_blocks(base,X,side,spacing,dt,years,order):
+    """Single source of translated responses for both representations."""
     for di in range(1-side,side):
         for dj in range(1-side,side):
             shift=np.array([spacing*(di+dj/2),spacing*np.sqrt(3)*dj/2,0.])
             shifted=[Cell(tuple(np.array(c.a)+shift),tuple(np.array(c.b)+shift),c.radius,c.rb,c.cross) for c in base]
             block,rest=periodic_kernel(shifted,dt,years,points=X,order=order)
-            for i in range(max(0,-di),min(side,side-di)):
-                for j in range(max(0,-dj),min(side,side-dj)):
-                    a=i*side+j; b=(i+di)*side+j+dj
-                    rows=slice(a*nr,(a+1)*nr); cols=slice(b*n,(b+1)*n)
-                    H[:,rows,cols]=block; tail[rows,cols]=rest
+            yield di,dj,block,rest
+
+
+def _block_positions(side,nr,n,di,dj):
+    for i in range(max(0,-di),min(side,side-di)):
+        for j in range(max(0,-dj),min(side,side-dj)):
+            a=i*side+j; b=(i+di)*side+j+dj
+            yield slice(a*nr,(a+1)*nr),slice(b*n,(b+1)*n)
+
+
+def lattice_kernel(cells,dt,years,lattice,points=None,order=32):
+    """Dense reference representation of the finite translated blocks."""
+    side,spacing,base,X=_lattice_geometry(cells,lattice,points)
+    count=side**2; n=len(base); nr=len(X); N=round(YEAR/dt)
+    H=np.empty((N,count*nr,count*n)); tail=np.empty((count*nr,count*n))
+    for di,dj,block,rest in _lattice_blocks(base,X,side,spacing,dt,years,order):
+        for rows,cols in _block_positions(side,nr,n,di,dj):
+            H[:,rows,cols]=block; tail[rows,cols]=rest
     return H,tail
+
+
+def lattice_operator(cells,dt,years,lattice,points=None,order=32):
+    """Finite spatial block-Toeplitz convolution, circular in time only.
+
+    Zero-pad sources in both spatial lattice coordinates to 2*side-1.
+    The kernel indexed by receiver minus source is embedded modulo that size.
+    No full time-dependent receiver-by-source matrix is allocated. The
+    instantaneous matrix and tail bound matrix remain dense.
+    """
+    side,spacing,base,X=_lattice_geometry(cells,lattice,points)
+    count=side**2; n=len(base); nr=len(X); N=round(YEAR/dt); pad=2*side-1
+    spectrum=np.empty((N//2+1,pad,pad,nr,n),dtype=complex)
+    H0=np.empty((count*nr,count*n)); tail=np.empty_like(H0)
+    for di,dj,block,rest in _lattice_blocks(base,X,side,spacing,dt,years,order):
+        spectrum[:,(-di)%pad,(-dj)%pad]=rfft(block,axis=0)
+        for rows,cols in _block_positions(side,nr,n,di,dj):
+            H0[rows,cols]=block[0]; tail[rows,cols]=rest
+    spectrum=fft2(spectrum,axes=(1,2),overwrite_x=True)
+    def conv(q):
+        q=np.asarray(q)
+        if q.shape!=(N,count*n) or not np.isrealobj(q):raise ValueError('invalid convolution input')
+        Q=rfft(q.reshape(N,side,side,n),axis=0)
+        Q=fft2(Q,s=(pad,pad),axes=(1,2))
+        Y=np.einsum('fxyij,fxyj->fxyi',spectrum,Q,optimize=True)
+        Y=ifft2(Y,axes=(1,2),overwrite_x=True)[:,:side,:side,:]
+        return irfft(Y,n=N,axis=0).reshape(N,count*nr)
+    return conv,H0,tail,spectrum.nbytes

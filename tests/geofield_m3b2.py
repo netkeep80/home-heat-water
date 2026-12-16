@@ -118,3 +118,47 @@ r=periodic(c,p,years=2,power_profile_W=demand,points=pts,lattice=(5,16))
 assert r['profile_error_W']<1e-5 and r['energy_balance_W']<1e-4
 assert np.isclose(sum(r['module_kWh']),7500,atol=1e-5)
 print('M3-B2 R3 field25:',json.dumps(dict(seconds=perf_counter()-start,**r),allow_nan=False))
+
+# M3-B2 R4: compact spatial convolution must equal the finite dense operator.
+from geofield_periodic import lattice_operator
+rng=np.random.default_rng(42)
+for side in [1,2,3]:
+    c,p,pts=lattice_modules(side,16,mesh=15.)
+    for receivers in [None,pts]:
+        H,tail=lattice_kernel(c,DAY,1,(side,16),points=receivers)
+        K=rfft(H,axis=0)
+        conv,H0,ctail,storage=lattice_operator(c,DAY,1,(side,16),points=receivers)
+        assert np.allclose(H0,H[0],rtol=1e-12,atol=1e-12)
+        assert np.allclose(ctail,tail,rtol=1e-12,atol=1e-12)
+        for q in [rng.normal(size=(365,len(c))),np.eye(365,len(c))]:
+            expected=irfft(np.einsum('fij,fj->fi',K,rfft(q,axis=0)),n=365,axis=0)
+            assert np.allclose(conv(q),expected,rtol=1e-9,atol=1e-11)
+        assert storage<=K.nbytes
+# Verify all three control modes against the existing dense calculation.
+c,p,pts=lattice_modules(2,16,mesh=15.)
+t=np.arange(round(YEAR/28800))*28800
+demand=np.where((t<180*DAY)&(t%DAY<28800),4*300000/(180*8),0.)
+for mode in [dict(tin=2.),dict(annual_target_kWh=1200),dict(power_profile_W=demand)]:
+    a=periodic(c,p,years=1,points=pts,lattice=(2,16),**mode)
+    b=periodic(c,p,years=1,points=pts,lattice=(2,16),compact=True,**mode)
+    for key in ['annual_kWh','min_inlet_C','max_inlet_C','horizontal_kWh','vertical_kWh','root_max_cooling_K','root_tail_bound_K','root_interpolated_extra_negative_hours']:
+        assert np.isclose(a[key],b[key],rtol=1e-7,atol=1e-7),key
+    assert np.allclose(a['module_kWh'],b['module_kWh'],rtol=1e-7,atol=1e-7)
+print('GeoField M3-B2 R4: PASS (finite convolution, signed and impulse inputs, all three control modes)')
+# Keep R3's 25-module dense experiment and compare the identical compact case.
+c,p,pts=lattice_modules(5,16,mesh=15.)
+demand=np.where((t<180*DAY)&(t%DAY<28800),25*300000/(180*8),0.)
+start=perf_counter()
+r4=periodic(c,p,years=2,power_profile_W=demand,points=pts,lattice=(5,16),compact=True)
+for key in ['min_inlet_C','max_inlet_C','horizontal_kWh','vertical_kWh','root_max_cooling_K','root_tail_bound_K','root_interpolated_extra_negative_hours']:
+    assert np.isclose(r[key],r4[key],rtol=1e-7,atol=1e-7),key
+assert np.allclose(r['module_kWh'],r4['module_kWh'],rtol=1e-7,atol=1e-7)
+assert r4['thermal_spectrum_bytes']<r['thermal_spectrum_bytes']
+print('M3-B2 R4 field25:',json.dumps(dict(seconds=perf_counter()-start,**r4),allow_nan=False))
+c,p,pts=lattice_modules(7,16,mesh=15.)
+demand=np.where((t<180*DAY)&(t%DAY<28800),49*300000/(180*8),0.)
+start=perf_counter()
+r49=periodic(c,p,years=2,power_profile_W=demand,points=pts,lattice=(7,16),compact=True)
+assert r49['profile_error_W']<1e-5 and r49['energy_balance_W']<1e-4
+assert np.isclose(sum(r49['module_kWh']),14700,atol=1e-5)
+print('M3-B2 R4 field49:',json.dumps(dict(seconds=perf_counter()-start,**r49),allow_nan=False))
