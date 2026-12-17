@@ -70,11 +70,13 @@ def run(side,hours,z,grid):
 
 def compare(a,b,ga,gb,side):
     ra,pa=a; rb,pb=b
-    ratio=max(ga[2],gb[2])//min(ga[2],gb[2])
-    if ga[2]<gb[2]:
-        raise AssertionError("comparison order must be coarse to fine")
+    ratio=round(ga[2]/gb[2])
+    if ratio<1 or not np.isclose(ga[2],ratio*gb[2]):
+        raise AssertionError("comparison grids must be nested coarse to fine")
     temp={}; power={}; energy={}; violations=[]
-    for k in ("inlet","outlet","wall_min","wall_max","root"):
+    probe_keys=("fixed",) if "fixed" in pa and "fixed" in pb else ()
+    assert ("fixed" in pa)==("fixed" in pb)
+    for k in ("inlet","outlet","wall_min","wall_max","root")+probe_keys:
         u=pa[k]; v=pb[k][ratio-1::ratio]
         assert u.shape==v.shape and np.array_equal(np.isnan(u),np.isnan(v)),k
         # Compare matched time endpoints and separately the global extrema.
@@ -120,3 +122,78 @@ emit("M3-C outcome",dict(status="HOLD" if gaps else "OBSERVED_CONVERGENCE",
      cases=count,gaps=gaps,strict_coupled_error_bound="GAP",
      ecological_classification="UNKNOWN",
      wall_spatial_comparison="temporal envelopes, not pointwise wall error across meshes"))
+
+# M3-C2: only the authorized sensitive single-module experiment.
+# Grid tuple: years, vertical mesh (m), step (h), quadrature, horizontal mesh (m).
+# Fixed soil receivers are NOT a new wall-temperature solver.
+from geofield_m3 import module
+c0,p0=module(z=.5,mesh=3.75)
+c1,p1=module(z=.5,mesh=3.75,mesh_h=2.)
+assert c0==c1 and p0==p1
+for bad in (0.,-1.,float("nan"),float("inf")):
+    try: module(mesh_h=bad)
+    except ValueError: pass
+    else: raise AssertionError("invalid horizontal mesh accepted")
+probe_points=[[x,-.0125,.5] for x in (1.,2.,3.)]+[[4.0285,0.,z] for z in (1.5,8.,14.5)]
+def run_c2(grid):
+    years,mesh,step_h,order,mesh_h=grid
+    dt=step_h*3600.; c,p,pts=lattice_modules(1,16,z=.5,mesh=mesh,mesh_h=mesh_h)
+    horiz=[i for i in c if i.a[2]==i.b[2]]
+    vert=[i for i in c if i.a[2]!=i.b[2]]
+    assert len(horiz)==round(16/mesh_h) and len(vert)==round(45/mesh)
+    assert np.allclose([i.length for i in horiz],mesh_h)
+    assert np.allclose([i.length for i in vert],mesh)
+    assert np.isclose(sum(i.length for i in horiz),16.)
+    assert np.isclose(sum(i.length for i in vert),45.)
+    nroot=len(pts)
+    t=np.arange(round(YEAR/dt))*dt
+    demand=np.where((t<180*DAY)&(t%DAY<8*3600),300000/(180*8),0.)
+    profiles={}; start=perf_counter()
+    r=periodic(c,p,dt=dt,years=years,hours=8,points=pts+probe_points,order=order,
+               power_profile_W=demand,lattice=(1,16),compact=True,profile_sink=profiles)
+    assert abs(r["annual_kWh"]-300)<1e-5
+    assert r["profile_error_W"]<1e-5 and r["energy_balance_W"]<1e-4
+    profiles["fixed"]=profiles["root"][:,nroot:]
+    profiles["root"]=profiles["root"][:,:nroot]
+    profiles["natural_root"]=profiles["natural_root"][:,:nroot]
+    for k in ("wall_min","wall_max","root","fixed","power","components"):
+        assert np.all(np.isfinite(profiles[k])),k
+    frost=[extra_negative_hours(profiles["natural_root"],profiles["root"]+d,dt)
+           for d in (-.1,0.,.1)]
+    emit("M3-C2 run",dict(grid=grid,cells=len(c),horizontal_cells=len(horiz),
+          vertical_cells=len(vert),seconds=perf_counter()-start,
+          frost_hours_max=[float(v.max()) for v in frost],
+          frost_class_uncertain=int(np.sum((frost[0]>1e-9)!=(frost[2]>1e-9))),
+          fixed_min_C=profiles["fixed"].min(axis=0).tolist(),
+          root_max_cooling_K=float(np.max(profiles["natural_root"]-profiles["root"])),
+          **{k:r[k] for k in ("annual_kWh","min_inlet_C","max_inlet_C",
+            "horizontal_kWh","vertical_kWh","profile_error_W","energy_balance_W","residual",
+            "thermal_spectrum_bytes","receiver_spectrum_bytes","tail_paired_bound_K")}))
+    return r,profiles
+
+coarse=(2,3.75,8,32,2.)
+h_only=(2,3.75,8,32,1.)
+v_only=(2,1.875,8,32,2.)
+spatial=[coarse,(2,1.875,8,32,1.),(2,.9375,8,32,.5)]
+temporal=[(2,3.75,h,32,2.) for h in (2,1,.5)]
+c2_cache={}; c2_gaps=[]
+# Diagnostic perturbations first, then nested spatial and temporal sequences.
+for grid in [coarse,h_only,v_only]+spatial[1:]+temporal:
+    assert grid not in c2_cache
+    c2_cache[grid]=run_c2(grid)
+    if grid in (h_only,v_only):
+        row=compare(c2_cache[coarse],c2_cache[grid],coarse,grid,1)
+        emit("M3-C2 diagnostic",dict(axis="horizontal" if grid==h_only else "vertical",
+              from_grid=coarse,to_grid=grid,**row))
+for axis,grids in (("space",spatial),("time",temporal)):
+    for i,(ga,gb) in enumerate(zip(grids,grids[1:])):
+        row=compare(c2_cache[ga],c2_cache[gb],ga,gb,1)
+        emit("M3-C2 comparison",dict(axis=axis,from_grid=ga,to_grid=gb,
+              final_pair=i==1,**row))
+        if i==1 and row["violations"]:
+            c2_gaps.append(dict(axis=axis,violations=row["violations"]))
+assert len(c2_cache)==8
+emit("M3-C2 outcome",dict(status="HOLD" if c2_gaps else "SINGLE_MODULE_OBSERVED_CONVERGENCE",
+     cases=len(c2_cache),gaps=c2_gaps,strict_coupled_error_bound="GAP",
+     ecological_classification="UNKNOWN",field_confirmation="NOT_RUN",
+     next="OWNER_DECISION" if c2_gaps else "PREREGISTER_FIELD_CONFIRMATION"))

@@ -17,19 +17,24 @@ class Cell:
         return float(np.linalg.norm(np.subtract(self.b, self.a)))
 
 
-def module(a=4., h=15., z=1., mesh=2., rb_h=.18, rb_v=.20, cross=.8, annulus_down=True):
+def module(a=4., h=15., z=1., mesh=2., rb_h=.18, rb_v=.20, cross=.8, annulus_down=True, mesh_h=None):
+    # Optional independent horizontal resolution for numerical convergence audits.
+    mesh_h=mesh if mesh_h is None else mesh_h
+    if not np.isfinite(mesh_h) or mesh_h<=0:
+        raise ValueError('invalid horizontal mesh')
     if not (a>0 and h>0 and .5<=z<=1 and mesh>0 and min(rb_h,rb_v)>0 and cross>=0):
         raise ValueError('invalid module parameters')
     xy=np.array([[0,0],[a,0],[1.5*a,np.sqrt(3)*a/2],[.5*a,np.sqrt(3)*a/2]])
     cells=[]; path=[]
-    def line(A,B,r,rb,g=0.):
-        p=np.linspace(A,B,int(np.ceil(np.linalg.norm(B-A)/mesh))+1)
+    def line(A,B,r,rb,g=0.,step=None):
+        step=mesh if step is None else step
+        p=np.linspace(A,B,int(np.ceil(np.linalg.norm(B-A)/step))+1)
         idx=[]
         for x,y in zip(p[:-1],p[1:]):
             idx.append(len(cells)); cells.append(Cell(tuple(x),tuple(y),r,rb,g))
         return idx
     for i in range(4):
-        hs=line(np.r_[xy[i],z],np.r_[xy[(i+1)%4],z],.0125,rb_h)
+        hs=line(np.r_[xy[i],z],np.r_[xy[(i+1)%4],z],.0125,rb_h,step=mesh_h)
         path.extend((j,True) for j in hs)
         if i<3:
             v=line(np.r_[xy[i+1],z],np.r_[xy[i+1],z+h],.0285,rb_v,cross)
