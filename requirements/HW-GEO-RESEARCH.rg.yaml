@@ -1,0 +1,64 @@
+format: repo-guard/requirement-v1
+id: HW-GEO-RESEARCH
+normative: "Исследование геотермального теплоснабжения должно определять устойчивую мощность модулей и необходимую площадь по проверяемой тепловой модели с учётом всех участков труб и взаимного влияния модулей, ограничивать глубину горизонтальных коммуникаций диапазоном от 0,5 до 1 метра и отличать исследовательские оценки экологического воздействия от подтверждённой безопасности."
+relations:
+  - predicates: [derives_from]
+    target:
+      kind: requirement
+      id: HW-CORE
+  - predicates: [documents]
+    target:
+      kind: artifact
+      path: "docs/70-geofield-research.md"
+  - predicates: [documents]
+    target:
+      kind: artifact
+      path: "research/geofield/geofield_module_screening.py"
+  - predicates: [documents]
+    target:
+      kind: artifact
+      path: "research/geofield/geofield_m2_shallow.py"
+  - predicates: [requires]
+    target:
+      kind: artifact
+      path: "research/geofield/requirements.txt"
+  - predicates: [verified_by]
+    target:
+      kind: artifact
+      path: "tests/geofield_screening.py"
+  - predicates: [verified_by]
+    target:
+      kind: artifact
+      path: ".github/workflows/geofield-research.yml"
+  - predicates: [documents]
+    target:
+      kind: artifact
+      path: "research/geofield/geofield_m3.py"
+  - predicates: [verified_by]
+    target:
+      kind: artifact
+      path: "tests/geofield_m3.py"
+  - predicates: [documents]
+    target:
+      kind: artifact
+      path: "research/geofield/geofield_periodic.py"
+  - predicates: [documents]
+    target:
+      kind: artifact
+      path: "research/geofield/experiment_m3b.py"
+  - predicates: [verified_by]
+    target:
+      kind: artifact
+      path: "tests/geofield_periodic.py"
+  - predicates: [documents]
+    target:
+      kind: artifact
+      path: "research/geofield/experiment_m3b2.py"
+  - predicates: [verified_by]
+    target:
+      kind: artifact
+      path: "tests/geofield_m3b2.py"
+  - predicates: [verified_by]
+    target:
+      kind: artifact
+      path: "tests/geofield_m3c.py"
